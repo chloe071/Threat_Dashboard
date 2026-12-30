@@ -10,31 +10,6 @@
       <div class="stat-value">{{ total_count }}</div>
     </div>
   </div>
- <div class="row mb-3">
-  <div class="col-md-6">
-    <div class="card panel-card">
-      <div class="card-header">Recent indicators</div>
-      <ul class="list-group list-group-flush">
-        {% for ind in recent_indicators %}
-          <li class="list-group-item d-flex justify-content-between align-items-center">
-            <div>
-              <a href="{{ url_for('indicator_detail', ind_id=ind.id) }}">
-                {{ ind.indicator }}
-              </a>
-              <div class="small text-muted">
-                {{ ind.type }} · {{ ind.source }} · {{ ind.first_seen }}
-              </div>
-            </div>
-            <span class="badge bg-{% if ind.score >= 70 %}danger{% elif ind.score >= 40 %}warning text-dark{% else %}success{% endif %}">
-              {{ ind.score }}
-            </span>
-          </li>
-        {% endfor %}
-      </ul>
-    </div>
-  </div>
-</div>
-</div>
   <div class="col-md-3">
     <div class="stat-box">
       <div class="stat-label">High severity (≥ 70)</div>
@@ -49,6 +24,33 @@
           {{ t }}: {{ c }}{% if not loop.last %}, {% endif %}
         {% endfor %}
       </div>
+    </div>
+  </div>
+</div>
+
+ <div class="row mb-3">
+  <div class="col-12">
+    <div class="card panel-card">
+      <div class="card-header">Recent indicators</div>
+      <ul class="list-group list-group-flush">
+        {% for ind in recent_indicators %}
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            <div>
+              <a href="{{ url_for('indicator_detail', ind_id=ind.id) }}">
+                {{ ind.indicator }}
+              </a>
+              <div class="small text-muted">
+                {{ ind.type }} · {{ ind.source }} · {{ ind.first_seen.strftime("%Y-%m-%d %H:%M") }}
+              </div>
+            </div>
+            <span class="badge bg-{% if ind.score >= 70 %}danger{% elif ind.score >= 40 %}warning text-dark{% else %}success{% endif %}">
+              {{ ind.score }}
+            </span>
+          </li>
+        {% else %}
+          <li class="list-group-item text-muted">No indicators yet.</li>
+        {% endfor %}
+      </ul>
     </div>
   </div>
 </div>
@@ -108,10 +110,10 @@
          </td>
           <td>{{ ind.type }}</td>
           <td>{{ ind.source }}</td>
-          <td>{{ ind.first_seen }}</td>
-          <td>{{ ind.last_seen }}</td>
+          <td>{{ ind.first_seen.strftime("%Y-%m-%d %H:%M") }}</td>
+          <td>{{ ind.last_seen.strftime("%Y-%m-%d %H:%M") }}</td>
           <td>{{ ind.score }}</td>
-          <td>{{ ind.tags }}</td>
+          <td>{{ ind.tags or "" }}</td>
         </tr>
       {% endfor %}
     </tbody>

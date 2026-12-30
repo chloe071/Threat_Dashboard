@@ -7,11 +7,26 @@ A Flask-based threat intelligence dashboard that ingests indicators of compromis
 <!-- Screenshot: add docs/dashboard.png and uncomment the line below -->
 <!-- ![Dashboard screenshot](docs/dashboard.png) -->
 
-## Example Workflow
+## Quick Demo
 
-1. Load sample indicators with `flask --app app.py init-db`.
-2. Log in and filter indicators by **type** or **source**.
-3. Open an indicator to inspect its score, tags, and first/last seen dates.
+```bash
+git clone https://github.com/chloe071/Threat_Dashboard.git
+cd Threat_Dashboard
+python3 -m venv venv
+source venv/bin/activate          # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+python demo.py
+```
+
+On Windows, use `python -m venv venv` for the third line. The terminal prints the address and a fresh demo login.
+
+1. Open the address before logging in: you are sent to the login page.
+2. Log in with the printed username and password.
+3. Point out the totals and the **Recent indicators** panel.
+4. Filter by **Type** `domain`, then click **Apply Filters**.
+5. Open `malicious-example.com` to see its score, tags, and dates.
+
+Page styling loads from the internet; no feeds are downloaded. The demo uses its own database in `demo_data/`, which is recreated on every run.
 
 ## Features
 
@@ -36,7 +51,6 @@ A Flask-based threat intelligence dashboard that ingests indicators of compromis
 ```text
 Threat_Dashboard/
 ├── app.py              # Flask app, routes, CLI commands
-├── config.py           # Configuration helpers
 ├── create_user.py      # Creates a local login user
 ├── models/
 │   ├── __init__.py     # Exports db, init_db, models
@@ -46,8 +60,9 @@ Threat_Dashboard/
 ├── feeds/domains.txt   # Sample feed
 ├── templates/          # base, dashboard, indicator_detail, login
 ├── static/styles.css
-├── data/threatintel.db # SQLite database
-└── tests/test_auth.py  # Authentication tests
+├── demo.py             # Starts the app with sample data
+├── data/               # SQLite database (created on first run, not in Git)
+└── tests/test_auth.py  # Login, dashboard, and feed tests
 ```
 
 ## Getting Started
@@ -57,7 +72,7 @@ Threat_Dashboard/
 ```bash
 git clone https://github.com/chloe071/Threat_Dashboard.git
 cd Threat_Dashboard
-python -m venv venv
+python3 -m venv venv
 source venv/bin/activate   # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
@@ -76,7 +91,7 @@ If `SECRET_KEY` is not set, a random key is generated at startup (sessions reset
 flask --app app.py init-db
 ```
 
-This drops and recreates the tables, then inserts sample indicators.
+This replaces all indicators with three samples. User accounts are kept.
 
 ### 4. Create a user
 
@@ -92,14 +107,15 @@ You'll be prompted for a password (minimum 8 characters). Nothing is hardcoded.
 python app.py
 ```
 
-Open http://127.0.0.1:5000 and log in with the account you created.
+Open http://127.0.0.1:5001 and log in with the account you created.
 
 ## CLI Commands
 
 | Command | What it does |
 |---|---|
-| `flask --app app.py init-db` | Drops all tables and recreates them with sample indicators |
-| `flask --app app.py ingest-feeds` | Calls `ingest_all_feeds_into_db(db)` to load indicators from configured feeds |
+| `flask --app app.py init-db` | Replaces all indicators with three samples; keeps user accounts |
+| `flask --app app.py ingest-feeds` | Loads `feeds/domains.txt` and the first 500 addresses from an online blocklist (change with `--limit`) |
+| `flask --app app.py ingest-feeds --local` | Loads only `feeds/domains.txt`, with no internet needed |
 
 ## Running Tests
 
@@ -108,7 +124,7 @@ pip install pytest
 pytest -q
 ```
 
-The tests verify that anonymous users are redirected from protected pages, wrong passwords are rejected, and valid logins succeed. They run automatically on every push via GitHub Actions.
+The tests verify that anonymous users are redirected from protected pages, wrong passwords are rejected, valid logins succeed, the dashboard panels fill in, and feed imports respect the limit without creating duplicates. They run automatically on every push via GitHub Actions.
 
 ## Security Features
 
@@ -122,6 +138,8 @@ The tests verify that anonymous users are redirected from protected pages, wrong
 ### Security fix log
 
 During a review I found that the indicator detail page (`/indicator/<id>`) was reachable without logging in, even though the dashboard was protected. I added `@login_required` and a regression test (`test_indicator_detail_requires_login`) to confirm the fix. I also removed a hardcoded secret key and hardcoded demo credentials.
+
+A later check found that the database file in the repository still contained an account with a known password. The database is no longer stored in Git, and each demo run generates its own password.
 
 ## Limitations
 

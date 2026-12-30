@@ -1,11 +1,15 @@
 """Security regression tests: protected pages require login."""
 import os
 import sys
+import tempfile
 
+# Use a temporary database so tests never touch real data.
+os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "test.db")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 from app import app, db
+from ingestion.feeds import parse_text_feed
 from models import User
 
 
@@ -46,3 +50,37 @@ def test_wrong_password_is_rejected(client):
 def test_correct_password_logs_in(client):
     resp = client.post("/login", data={"username": "test-user", "password": "correct-password"})
     assert resp.status_code == 302
+
+
+def login(client):
+    client.post("/login", data={"username": "test-user", "password": "correct-password"})
+
+
+def test_recent_indicators_panel_is_filled(client):
+    app.test_cli_runner().invoke(args=["init-db"])
+    login(client)
+    page = client.get("/").get_data(as_text=True)
+    panel = page.split("Recent indicators")[1].split("</ul>")[0]
+    assert "malicious-example.com" in panel
+    assert page.count("<div") == page.count("</div>")
+
+
+def test_init_db_keeps_user_accounts(client):
+    app.test_cli_runner().invoke(args=["init-db"])
+    with app.app_context():
+        assert User.query.filter_by(username="test-user").first()
+
+
+def test_local_feed_import_does_not_create_duplicates(client):
+    runner = app.test_cli_runner()
+    runner.invoke(args=["init-db"])
+    assert "3 added, 0 updated" in runner.invoke(args=["ingest-feeds", "--local"]).output
+    assert "0 added, 3 updated" in runner.invoke(args=["ingest-feeds", "--local"]).output
+
+
+def test_text_feed_stops_at_limit():
+    lines = iter(["# comment", "", "a.test", "a.test", "b.test", "c.test"])
+    found = parse_text_feed(lines, "src", "domain", limit=2)
+    assert [i["indicator"] for i in found] == ["a.test", "b.test"]
+    assert next(lines) == "c.test"  # the rest of the feed was never read
+

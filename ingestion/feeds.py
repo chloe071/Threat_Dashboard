@@ -1,12 +1,15 @@
-import requests
 from datetime import datetime
-from typing import List, Dict
+from pathlib import Path
+from typing import Dict, List
 
+import requests
 from flask_sqlalchemy import SQLAlchemy
-from flask import current_app
 
-#Import the model dynamically to avoid circular imports
-#ThreatIndicator is defined in app.py
+TEXT_FEED_URL = "https://raw.githubusercontent.com/bitwire-it/ipblocklist/refs/heads/main/inbound.txt"
+LOCAL_FEED = Path(__file__).resolve().parent.parent / "feeds" / "domains.txt"
+# The online list has millions of rows, so only the first few are read by default.
+DEFAULT_LIMIT = 500
+
 
 def _now():
     return datetime.utcnow()
@@ -43,9 +46,7 @@ def fetch_feed_json_ip_list(url: str, source_name: str) -> List[Dict]:
         )
     return indicators
 
-def fetch_feed_text_indicator_list(
-    url: str, source_name: str, ind_type: str
-) -> List[Dict]:
+def parse_text_feed(lines, source_name: str, ind_type: str, limit=None) -> List[Dict]:
     """
     Example text feed:
       # comment
@@ -53,15 +54,13 @@ def fetch_feed_text_indicator_list(
       8.8.8.8
     One indicator per line.
     """
-    resp = requests.get(url, timeout=10)
-    resp.raise_for_status()
-    lines = resp.text.splitlines()
-
     indicators: List[Dict] = []
+    seen = set()
     for line in lines:
         value = line.strip()
-        if not value or value.startswith("#"):
+        if not value or value.startswith("#") or value in seen:
             continue
+        seen.add(value)
         indicators.append(
             {
                 "indicator": value,
@@ -73,79 +72,67 @@ def fetch_feed_text_indicator_list(
                 "tags": "",
             }
         )
-
-    # IMPORTANT: this must be OUTSIDE the for-loop
+        if limit and len(indicators) >= limit:
+            break
     return indicators
-    
-from pathlib import Path
 
-def fetch_all_feeds() -> List[Dict]:
-    all_indicators: List[Dict] = []
 
+def fetch_feed_text_indicator_list(
+    url: str, source_name: str, ind_type: str, limit=None
+) -> List[Dict]:
+    """Stream a text feed so a huge list is never fully downloaded."""
+    with requests.get(url, timeout=10, stream=True) as resp:
+        resp.raise_for_status()
+        resp.encoding = resp.encoding or "utf-8"
+        return parse_text_feed(resp.iter_lines(decode_unicode=True), source_name, ind_type, limit)
+
+
+def fetch_all_feeds(limit=DEFAULT_LIMIT) -> List[Dict]:
     try:
-        text_feed_url = "https://raw.githubusercontent.com/bitwire-it/ipblocklist/refs/heads/main/inbound.txt"
-        all_indicators.extend(
-            fetch_feed_text_indicator_list(
-                text_feed_url,
-                source_name="BitwireInbound",
-                ind_type="ip",
-            )
+        return fetch_feed_text_indicator_list(
+            TEXT_FEED_URL, source_name="BitwireInbound", ind_type="ip", limit=limit
         )
-    except Exception as exc:
+    except requests.RequestException as exc:
         print(f"[WARN] Failed to fetch text IP feed: {exc}")
+        return []
 
-    return all_indicators
-    
-def ingest_all_feeds_into_db(db: SQLAlchemy):
-    """
-    Fetch all feeds and upsert into the database using the ThreatIndicator model defined in app.py.
-    """
-    from app import ThreatIndicator #local import to avoid circular dependency
 
-    indicators = fetch_all_feeds()
-    print(f"[INFO] Fetched {len(indicators)} indicators from all feeds.")
+def ingest_all_feeds_into_db(db: SQLAlchemy, limit=DEFAULT_LIMIT):
+    """Fetch the online feeds and save them. Returns (added, updated)."""
+    indicators = fetch_all_feeds(limit)
+    print(f"[INFO] Fetched {len(indicators)} indicators from online feeds.")
+    return save_indicators(db, indicators)
 
+
+def ingest_local_feed(db: SQLAlchemy, path=LOCAL_FEED):
+    """Load the bundled sample domain feed. Returns (added, updated)."""
+    with open(path, encoding="utf-8") as handle:
+        return save_indicators(db, parse_text_feed(handle, "LocalDomains", "domain"))
+
+
+def save_indicators(db: SQLAlchemy, indicators: List[Dict]):
+    """Insert new indicators and update known ones in a single transaction."""
+    from models import ThreatIndicator
+
+    sources = {item["source"] for item in indicators}
+    existing = {
+        (row.indicator, row.type, row.source): row
+        for row in ThreatIndicator.query.filter(ThreatIndicator.source.in_(sources))
+    }
+    added = updated = 0
     for item in indicators:
-        ind_value = item["indicator"]
-        ind_type = item["type"]
-        source_name = item["source"]
-
-        #Check if this indicator already exists from this source
-        existing = (
-            ThreatIndicator.query.filter_by(
-                indicator=ind_value,
-                type=ind_type,
-                source=source_name,
-            )
-            .order_by(ThreatIndicator.id.desc())
-            .first()
-        )
-
-        if existing:
-            #Update last_seen and maybe bump score
-            existing.last_seen = _now()
-            existing.score = max(existing.score, item["score"])
-            #Merge tags
-            existing_tags = set(
-                filter(None, (existing.tags or "").split(","))
-            )
-            new_tags = set(
-                filter(None, (item.get("tags") or "").split(","))
-            )
-            merged = existing_tags.union(new_tags)
-            existing.tags = ",".join(sorted(merged))
+        row = existing.get((item["indicator"], item["type"], item["source"]))
+        if row:
+            row.last_seen = _now()
+            row.score = max(row.score, item["score"])
+            tags = set(filter(None, (row.tags or "").split(",")))
+            tags |= set(filter(None, (item.get("tags") or "").split(",")))
+            row.tags = ",".join(sorted(tags))
+            updated += 1
         else:
-            #insert new row
-            new_row = ThreatIndicator(
-                indicator=ind_value,
-                type=ind_type,
-                source=source_name,
-                first_seen=item["first_seen"],
-                last_seen=item["last_seen"],
-                score=item["score"],
-                tags=item.get("tags", ""),
-            )
-            db.session.add(new_row)
-
-        db.session.commit()
-        print("[INFO] Finished ingesting indicators into the database.")
+            row = ThreatIndicator(**item)
+            existing[(row.indicator, row.type, row.source)] = row
+            db.session.add(row)
+            added += 1
+    db.session.commit()
+    return added, updated
